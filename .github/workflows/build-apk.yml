@@ -1,0 +1,53 @@
+name: Build & Release APK (Asisten Smart Scanning)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Run Unit Tests (7 Aturan EFI) & Build Debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Prepare named APK artifact
+        run: cp app/build/outputs/apk/debug/app-debug.apk AsistenSmartScanning-debug.apk
+
+      - name: Upload APK as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AsistenSmartScanning-debug-apk
+          path: AsistenSmartScanning-debug.apk
+
+      - name: Publish Direct Download Link on GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: "Asisten Smart Scanning (Latest Debug APK)"
+          body: |
+            Build otomatis **Asisten Smart Scanning** (Android Kotlin + Jetpack Compose).
+            - Semua unit test 7 aturan EFI (`testDebugUnitTest`) telah lulus.
+            - Unduh file `AsistenSmartScanning-debug.apk` di bagian **Assets** di bawah lalu pasang di Samsung Galaxy A32.
+          files: AsistenSmartScanning-debug.apk
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

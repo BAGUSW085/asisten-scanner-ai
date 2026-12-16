@@ -1,0 +1,22 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+captures/
+*.hprof
+
+# Local environment / SDK / keys
+local.properties
+*.jks
+*.keystore
+*.bak
+
+# IDE files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Fase 0 local dump outputs
+fase0_diagzone_screen.png
+diagzone.xml

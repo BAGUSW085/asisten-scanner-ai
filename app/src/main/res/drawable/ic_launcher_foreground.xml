@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stetoskop yang melingkar menuju siluet blok mesin kecil -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E8ECEF"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M34,26 L34,44 C34,53 41,60 50,60 C59,60 66,53 66,44 L66,26" />
+    <!-- Earpieces -->
+    <path
+        android:fillColor="#27E0C7"
+        android:pathData="M34,26 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <path
+        android:fillColor="#27E0C7"
+        android:pathData="M66,26 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <!-- Selang ke diafragma -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#27E0C7"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:pathData="M50,60 L50,70 C50,78 56,82 64,82 C72,82 78,76 78,68 L78,60" />
+    <!-- Diafragma logam -->
+    <path
+        android:fillColor="#163D39"
+        android:strokeColor="#E8ECEF"
+        android:strokeWidth="3.2"
+        android:pathData="M78,52 m-9.5,0 a9.5,9.5 0 1,0 19,0 a9.5,9.5 0 1,0 -19,0" />
+    <!-- Siluet blok mesin kecil di dalam diafragma -->
+    <path
+        android:fillColor="#27E0C7"
+        android:pathData="M73,49 L83,49 L83,55 L81,56 L75,56 L73,54 Z M76,46.5 L80,46.5 L80,48.5 L76,48.5 Z" />
+</vector>
