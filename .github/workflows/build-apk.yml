@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -27,7 +27,9 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Unit Tests (10 Aturan EFI + OBD Decoder + VE% + Simulator) & Build Debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+        run: |
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace || \
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon --refresh-dependencies --stacktrace
 
       - name: Prepare named APK artifact
         run: cp app/build/outputs/apk/debug/app-debug.apk AGOS-SCANNING-debug.apk
