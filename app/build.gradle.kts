@@ -14,8 +14,8 @@ android {
         applicationId = "com.smartscanning.efi"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = 2
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -66,7 +66,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.navigation:navigation-compose:2.8.5")
 
-    // Compose UI
+    // Compose UI (Neumorphism Soft UI)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
@@ -80,16 +80,13 @@ dependencies {
     implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
 
-    // Encrypted SharedPreferences (API Key security - NFR-04)
+    // Encrypted SharedPreferences (Keamanan API Key & Profil Bengkel)
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // Networking & Serialization (Gemini Interactions API + Local JSON)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-
-    // On-device OCR fallback (ML Kit Text Recognition - FR-36)
-    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     // Unit Testing
     testImplementation("junit:junit:4.13.2")

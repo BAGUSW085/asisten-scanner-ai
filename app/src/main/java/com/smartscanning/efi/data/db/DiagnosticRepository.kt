@@ -6,6 +6,7 @@ import com.smartscanning.efi.core.model.EvidenceBasket
 import com.smartscanning.efi.core.model.FormalReport
 import com.smartscanning.efi.core.model.HealthScoreResult
 import com.smartscanning.efi.core.model.RuleEvaluationResult
+import com.smartscanning.efi.core.model.SessionRole
 import com.smartscanning.efi.core.model.VerificationRecord
 import com.smartscanning.efi.core.model.VerificationStatus
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +52,8 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
             complaintSummary = basket.complaintText.ifBlank { basket.complaintCategory.label },
             totalScore = healthScore.totalScore,
             verificationStatus = verification.status.name,
+            sessionRole = basket.sessionRole.name,
+            pairedBeforeSessionId = basket.pairedBeforeSessionId,
             basketJson = json.encodeToString(basket),
             evaluationJson = json.encodeToString(evaluation),
             healthScoreJson = json.encodeToString(healthScore),
@@ -73,6 +76,40 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
 
     suspend fun deleteSession(sessionId: Long) {
         dao.deleteSession(sessionId)
+    }
+
+    /**
+     * FR-51: Memori Bengkel Lokal — mencocokkan kasus serupa yang sudah pernah diverifikasi bongkarnya.
+     */
+    fun findSimilarVerifiedCases(
+        current: FullDiagnosticSession,
+        allSessions: List<FullDiagnosticSession>
+    ): List<SimilarCaseMemory> {
+        val curCodes = current.basket.dtcs.map { it.code }.toSet()
+        val curBrand = current.basket.vehicle.brand.lowercase(Locale.ROOT)
+        val matched = allSessions.filter { other ->
+            other.id != current.id &&
+                other.verification.status in setOf(VerificationStatus.SESUAI, VerificationStatus.SEBAGIAN) &&
+                other.verification.actualDamage.isNotBlank() &&
+                (other.basket.vehicle.brand.equals(curBrand, ignoreCase = true) ||
+                    other.basket.dtcs.any { it.code in curCodes } ||
+                    other.basket.complaintCategory == current.basket.complaintCategory)
+        }
+        return matched.groupBy { it.verification.actualDamage.trim() }.map { (damage, list) ->
+            val sample = list.first()
+            val sharedDtcs = sample.basket.dtcs.map { it.code }.intersect(curCodes)
+            val reason = when {
+                sharedDtcs.isNotEmpty() -> "DTC sama (${sharedDtcs.joinToString()})"
+                sample.basket.vehicle.brand.equals(curBrand, ignoreCase = true) -> "Merek & keluhan serupa"
+                else -> "Kategori keluhan sama"
+            }
+            SimilarCaseMemory(
+                vehicleLabel = sample.vehicleLabel,
+                actualDamage = damage,
+                matchReason = reason,
+                count = list.size
+            )
+        }.sortedByDescending { it.count }.take(3)
     }
 
     fun computeWorkshopAccuracy(sessions: List<FullDiagnosticSession>): WorkshopAccuracySummary {
@@ -101,37 +138,35 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
         )
     }
 
-    /**
-     * FR-73: Ekspor seluruh riwayat bengkel ke CSV dan JSON untuk arsip & riset.
-     */
     suspend fun exportSessionsToCsv(context: Context): File {
         val sessions = dao.getAllSessionsOnce().mapNotNull { it.toDomain() }
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val file = File(dir, "rekam_medis_efi_$stamp.csv")
+        val file = File(dir, "agos_scanning_rekam_medis_$stamp.csv")
         val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
 
         val sb = StringBuilder()
-        sb.appendLine("id,tanggal,merek,model,tahun,keluhan_kategori,keluhan_detail,dtc,skor_mesin,temuan_utama,sumber_laporan,status_verifikasi,kerusakan_aktual,versi_aturan")
+        sb.appendLine("id,tanggal,peran_sesi,merek,model,tahun,cc,keluhan,dtc,skor_mesin,peak_ve,temuan_utama,sumber,status_verifikasi,kerusakan_aktual")
         sessions.forEach { s ->
             val dtcs = s.basket.dtcs.joinToString(";") { it.code }.ifBlank { "0 DTC" }
-            val topFinding = s.evaluation.findings.firstOrNull()?.title ?: "Tidak ada anomali kritis"
+            val topFinding = s.evaluation.findings.firstOrNull()?.title ?: "Normal"
             sb.appendLine(
                 listOf(
                     s.id.toString(),
                     dateFmt.format(Date(s.createdAtMs)),
+                    s.sessionRole.label,
                     s.basket.vehicle.brand,
                     s.basket.vehicle.model,
                     s.basket.vehicle.year.toString(),
-                    s.basket.complaintCategory.label,
-                    s.basket.complaintText,
+                    s.basket.vehicle.displacementCc.toString(),
+                    s.basket.complaintText.ifBlank { s.basket.complaintCategory.label },
                     dtcs,
                     s.healthScore.totalScore.toString(),
+                    s.basket.peakVePercent?.toString() ?: "-",
                     topFinding,
                     s.report.source,
                     s.verification.status.label,
-                    s.verification.actualDamage,
-                    s.evaluation.ruleEngineVersion
+                    s.verification.actualDamage
                 ).joinToString(",") { csvEscape(it) }
             )
         }
@@ -143,9 +178,9 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
         val sessions = dao.getAllSessionsOnce()
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val file = File(dir, "dataset_efi_$stamp.json")
+        val file = File(dir, "agos_scanning_dataset_$stamp.json")
         val pretty = sessions.joinToString(prefix = "[\n", postfix = "\n]", separator = ",\n") { e ->
-            """{"id":${e.id},"createdAtMs":${e.createdAtMs},"basket":${e.basketJson},"evaluation":${e.evaluationJson},"healthScore":${e.healthScoreJson},"report":${e.reportJson},"verification":${e.verificationJson}}"""
+            """{"id":${e.id},"createdAtMs":${e.createdAtMs},"sessionRole":"${e.sessionRole}","pairedBeforeSessionId":${e.pairedBeforeSessionId},"basket":${e.basketJson},"evaluation":${e.evaluationJson},"healthScore":${e.healthScoreJson},"report":${e.reportJson},"verification":${e.verificationJson}}"""
         }
         file.writeText(pretty, Charsets.UTF_8)
         return file
@@ -158,15 +193,18 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
 
     private fun SessionEntity.toDomain(): FullDiagnosticSession? {
         return try {
+            val basketObj: EvidenceBasket = json.decodeFromString(basketJson)
             FullDiagnosticSession(
                 id = id,
                 createdAtMs = createdAtMs,
                 updatedAtMs = updatedAtMs,
-                basket = json.decodeFromString(basketJson),
+                basket = basketObj,
                 evaluation = json.decodeFromString(evaluationJson),
                 healthScore = json.decodeFromString(healthScoreJson),
                 report = json.decodeFromString(reportJson),
-                verification = json.decodeFromString(verificationJson)
+                verification = json.decodeFromString(verificationJson),
+                sessionRole = runCatching { SessionRole.valueOf(sessionRole) }.getOrDefault(basketObj.sessionRole),
+                pairedBeforeSessionId = pairedBeforeSessionId ?: basketObj.pairedBeforeSessionId
             )
         } catch (_: Exception) {
             null

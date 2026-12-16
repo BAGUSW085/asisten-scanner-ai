@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Asisten Smart Scanning</string>
-    <string name="app_short_name">Smart Scanning</string>
-    <string name="accessibility_service_label">Asisten Smart Scanning — Pembaca Data Scanner</string>
-    <string name="accessibility_service_description">Membaca daftar parameter Live Data, DTC, dan Freeze Frame pada aplikasi scanner Diagzone Pro 2 untuk membantu diagnosa mesin EFI secara lokal.</string>
+    <string name="app_name">AGOS SCANNING</string>
+    <string name="app_short_name">AGOS SCANNING</string>
 </resources>

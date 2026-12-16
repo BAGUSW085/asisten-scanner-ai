@@ -7,7 +7,7 @@ set "GRADLE_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT"
 set "PATH=%JAVA_HOME%\bin;%LOCALAPPDATA%\SmartScanningToolchain\gradle\gradle-8.11.1\bin;%PATH%"
 
 echo ========================================================
-echo  Build Asisten Smart Scanning (Unit Test + Debug APK)
+echo  Build AGOS SCANNING (Unit Test + Debug APK)
 echo ========================================================
 cd /d "%~dp0"
 if exist gradlew.bat (
@@ -18,7 +18,7 @@ if exist gradlew.bat (
 
 if %ERRORLEVEL% EQU 0 (
     echo.
-    echo [SUKSES] APK siap di:
+    echo [SUKSES] AGOS SCANNING APK siap di:
     echo %~dp0app\build\outputs\apk\debug\app-debug.apk
 ) else (
     echo.

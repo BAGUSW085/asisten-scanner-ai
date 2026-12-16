@@ -7,6 +7,7 @@ import com.smartscanning.efi.core.model.EvidenceBasket
 import com.smartscanning.efi.core.model.FormalReport
 import com.smartscanning.efi.core.model.HealthScoreResult
 import com.smartscanning.efi.core.model.RuleEvaluationResult
+import com.smartscanning.efi.core.model.SessionRole
 import com.smartscanning.efi.core.model.VerificationRecord
 import com.smartscanning.efi.core.model.VerificationStatus
 
@@ -22,6 +23,8 @@ data class SessionEntity(
     val complaintSummary: String,
     val totalScore: Int,
     val verificationStatus: String,
+    val sessionRole: String = SessionRole.GENERAL.name,
+    val pairedBeforeSessionId: Long? = null,
     val basketJson: String,
     val evaluationJson: String,
     val healthScoreJson: String,
@@ -37,7 +40,9 @@ data class FullDiagnosticSession(
     val evaluation: RuleEvaluationResult,
     val healthScore: HealthScoreResult,
     val report: FormalReport,
-    val verification: VerificationRecord
+    val verification: VerificationRecord,
+    val sessionRole: SessionRole = basket.sessionRole,
+    val pairedBeforeSessionId: Long? = basket.pairedBeforeSessionId
 ) {
     val vehicleLabel: String
         get() = "${basket.vehicle.brand} ${basket.vehicle.model.ifBlank { "EFI" }} (${basket.vehicle.year})"
@@ -45,6 +50,13 @@ data class FullDiagnosticSession(
     val primarySeverityLabel: String
         get() = evaluation.findings.firstOrNull()?.severity?.label ?: "NORMAL"
 }
+
+data class SimilarCaseMemory(
+    val vehicleLabel: String,
+    val actualDamage: String,
+    val matchReason: String,
+    val count: Int
+)
 
 data class CategoryAccuracyStat(
     val category: ComplaintCategory,

@@ -1,16 +1,10 @@
 package com.smartscanning.efi
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.navigation.compose.NavHost
@@ -33,25 +28,24 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.smartscanning.efi.core.model.CanonicalPid
-import com.smartscanning.efi.input.ScreenCaptureBus
 import com.smartscanning.efi.input.VoiceComplaintHelper
-import com.smartscanning.efi.overlay.FloatingOverlayService
+import com.smartscanning.efi.obd.simulator.SimulatorScenario
 import com.smartscanning.efi.ui.MainViewModel
 import com.smartscanning.efi.ui.components.BottomNavItem
-import com.smartscanning.efi.ui.components.MetalBottomNavBar
-import com.smartscanning.efi.ui.components.SkeuoScreenBackground
-import com.smartscanning.efi.ui.screens.AccuracyStatsScreen
+import com.smartscanning.efi.ui.components.NeuBottomNavBar
+import com.smartscanning.efi.ui.components.NeuScreenBackground
+import com.smartscanning.efi.ui.screens.BluetoothDevicePickerDialog
 import com.smartscanning.efi.ui.screens.FindingDetailScreen
+import com.smartscanning.efi.ui.screens.GuidedDoctorScreen
 import com.smartscanning.efi.ui.screens.HistoryScreen
 import com.smartscanning.efi.ui.screens.HomeScreen
-import com.smartscanning.efi.ui.screens.LearnScreen
-import com.smartscanning.efi.ui.screens.NewSessionScreen
-import com.smartscanning.efi.ui.screens.OnboardingPermissionsScreen
+import com.smartscanning.efi.ui.screens.LiveMonitorScreen
 import com.smartscanning.efi.ui.screens.ResultScreen
-import com.smartscanning.efi.ui.screens.SettingsScreen
+import com.smartscanning.efi.ui.screens.SettingsAndLearnScreen
 import com.smartscanning.efi.ui.screens.SplashScreen
+import com.smartscanning.efi.ui.screens.UsedCarInspectionScreen
 import com.smartscanning.efi.ui.screens.VerificationScreen
-import com.smartscanning.efi.ui.theme.AsistenSmartScanningTheme
+import com.smartscanning.efi.ui.theme.AgosScanningTheme
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -59,55 +53,41 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private lateinit var voiceHelper: VoiceComplaintHelper
     private var isListeningVoiceState = mutableStateOf(false)
-    private var openAnalyzeTrigger = mutableStateOf(false)
+    private var showBtPickerState = mutableStateOf(false)
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            startVoiceInput()
-        } else {
-            Toast.makeText(this, "Izin mikrofon diperlukan untuk keluhan suara.", Toast.LENGTH_SHORT).show()
-        }
+        if (granted) startVoiceInput()
+        else Toast.makeText(this, "Izin mikrofon diperlukan untuk keluhan suara mekanik.", Toast.LENGTH_SHORT).show()
     }
 
-    private val notifPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { /* opsional Android 13+ */ }
-
-    private val mediaProjectionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == RESULT_OK && result.data != null) {
-            val intent = Intent(this, FloatingOverlayService::class.java).apply {
-                action = FloatingOverlayService.ACTION_INIT_OCR
-                putExtra(FloatingOverlayService.EXTRA_OCR_RESULT_CODE, result.resultCode)
-                putExtra(FloatingOverlayService.EXTRA_OCR_DATA, result.data)
-            }
-            ContextCompat.startForegroundService(this, intent)
-            Toast.makeText(this, "Cadangan OCR layar siap digunakan.", Toast.LENGTH_SHORT).show()
+    private val btPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val allGranted = results.values.all { it }
+        if (allGranted) {
+            showBtPickerState.value = true
+            viewModel.scanBluetoothDevices()
+        } else {
+            Toast.makeText(this, "Izin Bluetooth diperlukan untuk memindai dongle ELM327/vLinker.", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         voiceHelper = VoiceComplaintHelper(this)
-        handleIncomingIntent(intent)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
 
         setContent {
             val settings by viewModel.settings.collectAsState()
-            val captureState by viewModel.captureState.collectAsState()
+            val connState by viewModel.connectionState.collectAsState()
+            val telemetry by viewModel.telemetry.collectAsState()
+            val guidedState by viewModel.guidedState.collectAsState()
             val sessions by viewModel.sessions.collectAsState()
             val accuracy by viewModel.accuracySummary.collectAsState()
             val uiState by viewModel.uiState.collectAsState()
             val isListeningVoice by isListeningVoiceState
-            val shouldOpenAnalyze by openAnalyzeTrigger
+            val showBtPicker by showBtPickerState
 
             var glossaryHighlightPid by remember { mutableStateOf<CanonicalPid?>(null) }
 
@@ -118,7 +98,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            AsistenSmartScanningTheme(
+            AgosScanningTheme(
                 themeMode = settings.themeMode,
                 animationLevel = settings.animationLevel
             ) {
@@ -126,36 +106,27 @@ class MainActivity : ComponentActivity() {
                 val backStack by navController.currentBackStackEntryAsState()
                 val currentRoute = backStack?.destination?.route ?: "splash"
 
-                LaunchedEffect(shouldOpenAnalyze) {
-                    if (shouldOpenAnalyze) {
-                        openAnalyzeTrigger.value = false
-                        viewModel.analyzeCurrentBasket {
-                            navController.navigate("result") { launchSingleTop = true }
-                        }
-                    }
-                }
-
-                val showBottomNav = currentRoute in setOf("home", "history", "learn", "settings")
+                val showBottomNav = currentRoute in setOf("home", "monitor", "history", "settings")
                 val bottomItems = remember {
                     listOf(
                         BottomNavItem("home", "🩺", "Beranda"),
+                        BottomNavItem("monitor", "📊", "Monitor"),
                         BottomNavItem("history", "📋", "Riwayat"),
-                        BottomNavItem("learn", "📚", "Belajar"),
                         BottomNavItem("settings", "⚙️", "Atur")
                     )
                 }
 
-                SkeuoScreenBackground {
+                NeuScreenBackground {
                     Scaffold(
-                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        containerColor = Color.Transparent,
                         bottomBar = {
                             if (showBottomNav) {
-                                MetalBottomNavBar(
+                                NeuBottomNavBar(
                                     items = bottomItems,
                                     currentRoute = currentRoute,
                                     onNavigate = { target ->
                                         if (target != currentRoute) {
-                                            if (target == "learn") glossaryHighlightPid = null
+                                            if (target == "settings") glossaryHighlightPid = null
                                             navController.navigate(target) {
                                                 popUpTo("home") { saveState = true }
                                                 launchSingleTop = true
@@ -171,90 +142,108 @@ class MainActivity : ComponentActivity() {
                             NavHost(navController = navController, startDestination = "splash") {
                                 composable("splash") {
                                     SplashScreen(onFinished = {
-                                        val next = if (settings.onboardingCompleted) "home" else "onboarding"
-                                        navController.navigate(next) {
+                                        viewModel.completeOnboarding()
+                                        navController.navigate("home") {
                                             popUpTo("splash") { inclusive = true }
                                         }
                                     })
                                 }
 
-                                composable("onboarding") {
-                                    OnboardingPermissionsScreen(
-                                        hasOverlayPerm = Settings.canDrawOverlays(this@MainActivity),
-                                        hasAccessibilityPerm = captureState.accessibilityConnected,
-                                        hasMicPerm = ContextCompat.checkSelfPermission(
-                                            this@MainActivity,
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED,
-                                        hasWifiConnected = isNetworkAvailable(),
-                                        captureState = captureState,
-                                        onRequestOverlay = { requestOverlayPermission() },
-                                        onOpenAccessibilitySettings = {
-                                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                        },
-                                        onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                                        onRequestOcrProjection = { requestMediaProjection() },
-                                        onTogglePhase0Inspect = { viewModel.togglePhase0Diagnostic(it) },
-                                        onContinueToHome = {
-                                            viewModel.completeOnboarding()
-                                            navController.navigate("home") {
-                                                popUpTo("onboarding") { inclusive = true }
-                                            }
-                                        }
-                                    )
-                                }
-
                                 composable("home") {
                                     HomeScreen(
+                                        uiState = uiState,
+                                        connState = connState,
+                                        telemetry = telemetry,
                                         sessions = sessions,
                                         accuracy = accuracy,
-                                        overlayRunning = captureState.overlayRunning,
-                                        accessibilityConnected = captureState.accessibilityConnected,
-                                        onToggleOverlay = { toggleFloatingOverlay() },
-                                        onQuickComplaint = { cat ->
-                                            viewModel.startNewSessionWithCategory(cat)
-                                            navController.navigate("new_session")
+                                        isListeningVoice = isListeningVoice,
+                                        onSwitchScenario = { viewModel.switchSimulatorScenario(it) },
+                                        onOpenBluetoothPicker = { ensureBtPermissionsAndOpenPicker() },
+                                        onConnectSimulator = { viewModel.connectSimulator(SimulatorScenario.LEAF_ON_MAF) },
+                                        onSelectPreset = { viewModel.selectVehiclePreset(it) },
+                                        onUpdateVehicle = { viewModel.updateVehicle(it) },
+                                        onUpdateComplaint = { cat, txt -> viewModel.updateComplaint(cat, txt) },
+                                        onToggleVoiceComplaint = {
+                                            if (isListeningVoice) {
+                                                voiceHelper.stop()
+                                                isListeningVoiceState.value = false
+                                            } else ensureMicAndStartVoice()
                                         },
-                                        onRunDemoCase = { idx ->
-                                            viewModel.runSampleCase(idx) {
+                                        onCancelAfterPairing = { viewModel.resetSessionRoleToGeneral() },
+                                        onOpenGuidedDoctor = { navController.navigate("guided_doctor") },
+                                        onOpenUsedCarInspection = { navController.navigate("used_car_inspection") },
+                                        onOpenLiveMonitor = { navController.navigate("monitor") },
+                                        onQuickAnalyzeNow = {
+                                            viewModel.runQuickLiveAnalysis {
                                                 navController.navigate("result")
                                             }
                                         },
                                         onOpenSession = { sess ->
                                             viewModel.openSession(sess)
                                             navController.navigate("result")
-                                        },
-                                        onOpenOnboarding = { navController.navigate("onboarding") },
-                                        onOpenAccuracyStats = { navController.navigate("stats") }
+                                        }
                                     )
                                 }
 
-                                composable("new_session") {
-                                    NewSessionScreen(
-                                        captureState = captureState,
-                                        isListeningVoice = isListeningVoice,
+                                composable("guided_doctor") {
+                                    GuidedDoctorScreen(
+                                        guidedState = guidedState,
+                                        connState = connState,
                                         isAnalyzing = uiState.isAnalyzing,
-                                        onStartVoice = { ensureMicAndStartVoice() },
-                                        onStopVoice = {
-                                            voiceHelper.stop()
-                                            isListeningVoiceState.value = false
+                                        onToggleVoice = { viewModel.setVoiceGuidanceEnabled(it) },
+                                        onStartGuided = { viewModel.guidedController.startGuidedSession() },
+                                        onRunAutoSimDemo = {
+                                            viewModel.guidedController.runAutoSimulatorDemo {
+                                                viewModel.finalizeGuidedAndAnalyze {
+                                                    navController.navigate("result")
+                                                }
+                                            }
                                         },
-                                        onUpdateSession = { veh, cat, txt ->
-                                            viewModel.updateVehicleAndComplaint(veh, cat, txt)
+                                        onNextStage = { viewModel.guidedController.nextStage() },
+                                        onJumpToStage = { viewModel.guidedController.jumpToStage(it) },
+                                        onSetSimPhase = { viewModel.setSimulatorPhase(it) },
+                                        onFinalizeAndAnalyze = {
+                                            viewModel.finalizeGuidedAndAnalyze {
+                                                navController.navigate("result")
+                                            }
                                         },
-                                        onAddManualDtc = { code, desc -> viewModel.addManualDtc(code, desc) },
-                                        onMarkZeroDtc = { ScreenCaptureBus.markZeroDtc() },
-                                        onAddManualPid = { pid, v -> viewModel.addManualPidSample(pid, v) },
-                                        onActivateOverlay = {
-                                            if (!captureState.overlayRunning) toggleFloatingOverlay()
-                                            Toast.makeText(
-                                                this@MainActivity,
-                                                "Tombol melayang aktif — sekarang buka Diagzone Pro 2!",
-                                                Toast.LENGTH_LONG
-                                            ).show()
+                                        onBack = {
+                                            viewModel.guidedController.cancelGuided()
+                                            navController.popBackStack()
+                                        }
+                                    )
+                                }
+
+                                composable("used_car_inspection") {
+                                    UsedCarInspectionScreen(
+                                        inspection = uiState.latestInspection,
+                                        isInspecting = uiState.isInspecting,
+                                        vehicleTitle = "${uiState.activeVehicle.brand} ${uiState.activeVehicle.model} (${uiState.activeVehicle.year})",
+                                        onRunInspection = { viewModel.runUsedCarInspection() },
+                                        onOpenFullReport = { navController.navigate("result") },
+                                        onShareWhatsappCard = {
+                                            uiState.activeSession?.let { sess ->
+                                                viewModel.exportMedicalCardPng(sess, null) { file ->
+                                                    shareFile(file, "image/png", "Kirim Sertifikat Inspeksi ke WhatsApp")
+                                                }
+                                            }
                                         },
-                                        onAnalyzeNow = {
-                                            viewModel.analyzeCurrentBasket {
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable("monitor") {
+                                    LiveMonitorScreen(
+                                        connState = connState,
+                                        telemetry = telemetry,
+                                        dtcBundle = uiState.liveDtcBundle,
+                                        isReadingDtc = uiState.isReadingDtc,
+                                        onTogglePolling = { viewModel.toggleLivePolling() },
+                                        onSetSimPhase = { ph, thr -> viewModel.setSimulatorPhase(ph, thr) },
+                                        onRefreshDtc = { viewModel.refreshDtcAndMode06() },
+                                        onConfirmClearDtc = { viewModel.safeClearDtcs() },
+                                        onQuickAnalyze = {
+                                            viewModel.runQuickLiveAnalysis {
                                                 navController.navigate("result")
                                             }
                                         }
@@ -264,6 +253,8 @@ class MainActivity : ComponentActivity() {
                                 composable("result") {
                                     ResultScreen(
                                         session = uiState.activeSession,
+                                        beforePair = uiState.activeBeforePair,
+                                        similarCases = uiState.similarCases,
                                         aiStatusBanner = uiState.aiStatusBanner,
                                         isAnalyzing = uiState.isAnalyzing,
                                         onOpenFindingDetail = { finding ->
@@ -272,7 +263,21 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onOpenGlossaryForPid = { pid ->
                                             glossaryHighlightPid = pid
-                                            navController.navigate("learn")
+                                            navController.navigate("settings")
+                                        },
+                                        onShareWhatsappPng = { sess, before ->
+                                            viewModel.exportMedicalCardPng(sess, before) { file ->
+                                                shareFile(file, "image/png", "Kirim Kartu Rekam Medis ke WhatsApp")
+                                            }
+                                        },
+                                        onExportPdf = { sess, before ->
+                                            viewModel.exportMedicalCardPdf(sess, before) { file ->
+                                                shareFile(file, "application/pdf", "Bagikan Rekam Medis PDF")
+                                            }
+                                        },
+                                        onStartAfterServiceScan = { beforeSess ->
+                                            viewModel.startAfterServicePairing(beforeSess)
+                                            navController.navigate("guided_doctor")
                                         },
                                         onOpenVerify = { navController.navigate("verify") },
                                         onReanalyzeWithAi = {
@@ -289,7 +294,7 @@ class MainActivity : ComponentActivity() {
                                         finding = uiState.selectedFinding,
                                         onOpenGlossaryPid = { pid ->
                                             glossaryHighlightPid = pid
-                                            navController.navigate("learn")
+                                            navController.navigate("settings")
                                         },
                                         onBack = { navController.popBackStack() }
                                     )
@@ -308,96 +313,88 @@ class MainActivity : ComponentActivity() {
                                 composable("history") {
                                     HistoryScreen(
                                         sessions = sessions,
+                                        accuracy = accuracy,
                                         onOpenSession = { sess ->
                                             viewModel.openSession(sess)
                                             navController.navigate("result")
                                         },
+                                        onStartAfterService = { beforeSess ->
+                                            viewModel.startAfterServicePairing(beforeSess)
+                                            navController.navigate("guided_doctor")
+                                        },
                                         onDeleteSession = { viewModel.deleteSession(it) },
-                                        onExportCsv = { viewModel.exportCsv { shareFile(it, "text/csv") } },
-                                        onExportJson = { viewModel.exportJson { shareFile(it, "application/json") } }
-                                    )
-                                }
-
-                                composable("learn") {
-                                    LearnScreen(initialHighlightedPid = glossaryHighlightPid)
-                                }
-
-                                composable("stats") {
-                                    AccuracyStatsScreen(
-                                        accuracy = accuracy,
-                                        onBack = { navController.popBackStack() }
+                                        onExportCsv = { viewModel.exportCsv { shareFile(it, "text/csv", "Ekspor Riwayat CSV") } },
+                                        onExportJson = { viewModel.exportJson { shareFile(it, "application/json", "Backup Dataset JSON") } }
                                     )
                                 }
 
                                 composable("settings") {
-                                    SettingsScreen(
+                                    SettingsAndLearnScreen(
                                         settings = settings,
+                                        connState = connState,
+                                        initialHighlightedPid = glossaryHighlightPid,
                                         onSetTheme = { viewModel.setThemeMode(it) },
                                         onSetSound = { viewModel.setSoundEnabled(it) },
                                         onSetHaptic = { viewModel.setHapticEnabled(it) },
+                                        onSetVoiceGuidance = { viewModel.setVoiceGuidanceEnabled(it) },
                                         onSetAnimation = { viewModel.setAnimationLevel(it) },
+                                        onSaveWorkshop = { viewModel.updateWorkshopProfile(it) },
                                         onSaveApiKey = { viewModel.setGeminiApiKey(it) },
                                         onSetModel = { viewModel.setGeminiModel(it) },
-                                        onSetAllowlist = { viewModel.setAllowlist(it) },
                                         onUpdateThresholds = { viewModel.updateThresholds(it) },
-                                        onResetThresholds = { viewModel.resetThresholds() },
-                                        onOpenPermissions = { navController.navigate("onboarding") }
+                                        onResetThresholds = { viewModel.resetThresholds() }
                                     )
                                 }
                             }
                         }
+                    }
+
+                    if (showBtPicker) {
+                        BluetoothDevicePickerDialog(
+                            devices = uiState.discoveredDevices,
+                            isScanning = uiState.isScanningBt,
+                            onRefreshScan = { viewModel.scanBluetoothDevices() },
+                            onSelectDevice = { dev ->
+                                showBtPickerState.value = false
+                                viewModel.connectBluetoothDevice(dev)
+                            },
+                            onUseSimulator = {
+                                showBtPickerState.value = false
+                                viewModel.stopBluetoothScan()
+                                viewModel.connectSimulator(SimulatorScenario.LEAF_ON_MAF)
+                            },
+                            onDismiss = {
+                                showBtPickerState.value = false
+                                viewModel.stopBluetoothScan()
+                            }
+                        )
                     }
                 }
             }
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleIncomingIntent(intent)
-    }
-
     override fun onDestroy() {
         super.onDestroy()
         voiceHelper.stop()
+        viewModel.stopBluetoothScan()
     }
 
-    private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra("OPEN_ANALYZE_NOW", false) == true) {
-            openAnalyzeTrigger.value = true
-        }
-    }
-
-    private fun requestOverlayPermission() {
-        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-        startActivity(intent)
-    }
-
-    private fun toggleFloatingOverlay() {
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Aktifkan izin 'Tampil di atas aplikasi lain' terlebih dahulu.", Toast.LENGTH_LONG).show()
-            requestOverlayPermission()
-            return
-        }
-        val running = ScreenCaptureBus.state.value.overlayRunning
-        val intent = Intent(this, FloatingOverlayService::class.java).apply {
-            if (running) action = FloatingOverlayService.ACTION_STOP
-        }
-        if (running) {
-            startService(intent)
+    private fun ensureBtPermissionsAndOpenPicker() {
+        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         } else {
-            ContextCompat.startForegroundService(this, intent)
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
-    }
-
-    private fun requestMediaProjection() {
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Aktifkan izin Overlay terlebih dahulu sebelum menyiapkan OCR layar.", Toast.LENGTH_LONG).show()
-            requestOverlayPermission()
-            return
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
+        if (missing.isEmpty()) {
+            showBtPickerState.value = true
+            viewModel.scanBluetoothDevices()
+        } else {
+            btPermissionsLauncher.launch(missing.toTypedArray())
+        }
     }
 
     private fun ensureMicAndStartVoice() {
@@ -411,32 +408,19 @@ class MainActivity : ComponentActivity() {
     private fun startVoiceInput() {
         voiceHelper.startListening(
             onListeningChanged = { isListeningVoiceState.value = it },
-            onResultText = { spoken ->
-                ScreenCaptureBus.updateBasket { b ->
-                    val merged = if (b.complaintText.isBlank()) spoken else "${b.complaintText}. $spoken"
-                    b.copy(complaintText = merged)
-                }
-            },
-            onError = { msg ->
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            }
+            onResultText = { spoken -> viewModel.appendVoiceComplaint(spoken) },
+            onError = { msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
         )
     }
 
-    private fun isNetworkAvailable(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-    private fun shareFile(file: File, mimeType: String) {
+    private fun shareFile(file: File, mimeType: String, chooserTitle: String) {
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, "Rekam Medis Mesin EFI — AGOS SCANNING")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivity(Intent.createChooser(shareIntent, "Bagikan Rekam Medis Bengkel"))
+        startActivity(Intent.createChooser(shareIntent, chooserTitle))
     }
 }

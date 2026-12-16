@@ -4,32 +4,36 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartscanning.efi.SmartScanningApp
-import com.smartscanning.efi.core.demo.SampleWorkshopCases
 import com.smartscanning.efi.core.model.AnimationLevel
-import com.smartscanning.efi.core.model.CanonicalPid
-import com.smartscanning.efi.core.model.CaptureMode
 import com.smartscanning.efi.core.model.ComplaintCategory
 import com.smartscanning.efi.core.model.DiagnosticFinding
-import com.smartscanning.efi.core.model.DtcEntry
-import com.smartscanning.efi.core.model.DtcStatus
-import com.smartscanning.efi.core.model.EngineCondition
 import com.smartscanning.efi.core.model.EvidenceBasket
-import com.smartscanning.efi.core.model.PidSample
+import com.smartscanning.efi.core.model.InspectionReport
 import com.smartscanning.efi.core.model.RuleThresholds
-import com.smartscanning.efi.core.model.Severity
+import com.smartscanning.efi.core.model.SessionRole
 import com.smartscanning.efi.core.model.ThemeMode
 import com.smartscanning.efi.core.model.VehicleProfile
 import com.smartscanning.efi.core.model.VerificationRecord
 import com.smartscanning.efi.core.model.VerificationStatus
+import com.smartscanning.efi.core.model.WorkshopProfile
 import com.smartscanning.efi.core.rules.EfiRuleEngine
 import com.smartscanning.efi.core.scoring.HealthScoreCalculator
 import com.smartscanning.efi.data.db.FullDiagnosticSession
+import com.smartscanning.efi.data.db.SimilarCaseMemory
 import com.smartscanning.efi.data.db.WorkshopAccuracySummary
 import com.smartscanning.efi.data.prefs.AppSettingsState
-import com.smartscanning.efi.input.ActiveCaptureTask
-import com.smartscanning.efi.input.LiveCaptureState
-import com.smartscanning.efi.input.OverlayCommand
-import com.smartscanning.efi.input.ScreenCaptureBus
+import com.smartscanning.efi.export.MedicalCardGenerator
+import com.smartscanning.efi.guided.GuidedDiagnosticState
+import com.smartscanning.efi.guided.GuidedStage
+import com.smartscanning.efi.obd.elm.ConnectionPhase
+import com.smartscanning.efi.obd.elm.FullDtcBundle
+import com.smartscanning.efi.obd.elm.LiveTelemetrySnapshot
+import com.smartscanning.efi.obd.elm.ObdConnectionState
+import com.smartscanning.efi.obd.protocol.IndonesiaVehiclePreset
+import com.smartscanning.efi.obd.simulator.SimEnginePhase
+import com.smartscanning.efi.obd.simulator.SimulatorScenario
+import com.smartscanning.efi.obd.transport.DiscoveredObdDevice
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,204 +41,426 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
-data class AnalysisUiState(
+data class MainUiState(
+    val activeVehicle: VehicleProfile = SimulatorScenario.LEAF_ON_MAF.toVehicleProfile(),
+    val complaintCategory: ComplaintCategory = ComplaintCategory.MATI_MENDADAK,
+    val complaintText: String = "",
+    val activeSessionRole: SessionRole = SessionRole.GENERAL,
+    val pairedBeforeSession: FullDiagnosticSession? = null,
     val isAnalyzing: Boolean = false,
+    val isReadingDtc: Boolean = false,
+    val isInspecting: Boolean = false,
+    val liveDtcBundle: FullDtcBundle = FullDtcBundle(),
+    val latestInspection: InspectionReport? = null,
     val activeSession: FullDiagnosticSession? = null,
+    val activeBeforePair: FullDiagnosticSession? = null,
+    val similarCases: List<SimilarCaseMemory> = emptyList(),
     val selectedFinding: DiagnosticFinding? = null,
     val aiStatusBanner: String = "",
+    val discoveredDevices: List<DiscoveredObdDevice> = emptyList(),
+    val isScanningBt: Boolean = false,
     val toastMessage: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SmartScanningApp
-    private val repository = app.repository
-    private val preferences = app.preferences
+    private val prefs = app.preferences
+    private val repo = app.repository
     private val gemini = app.geminiClient
-    val feedback = app.feedback
+    private val feedback = app.feedback
+    val obdManager = app.obdManager
+    val btScanner = app.btScanner
+    val guidedController = app.guidedController
 
-    val settings: StateFlow<AppSettingsState> = preferences.state
-    val captureState: StateFlow<LiveCaptureState> = ScreenCaptureBus.state
+    val settings: StateFlow<AppSettingsState> = prefs.state
+    val connectionState: StateFlow<ObdConnectionState> = obdManager.connectionState
+    val telemetry: StateFlow<LiveTelemetrySnapshot> = obdManager.telemetry
+    val guidedState: StateFlow<GuidedDiagnosticState> = guidedController.state
 
-    val sessions: StateFlow<List<FullDiagnosticSession>> = repository.observeSessions()
+    val sessions: StateFlow<List<FullDiagnosticSession>> = repo.observeSessions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val accuracySummary: StateFlow<WorkshopAccuracySummary> = sessions
-        .map { repository.computeWorkshopAccuracy(it) }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000),
-            WorkshopAccuracySummary(0, 0, 0, 0, 0, emptyList())
-        )
+        .map { repo.computeWorkshopAccuracy(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), WorkshopAccuracySummary(0, 0, 0, 0, 0, emptyList()))
 
-    private val _uiState = MutableStateFlow(AnalysisUiState())
-    val uiState: StateFlow<AnalysisUiState> = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(MainUiState())
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
+        // Otomatis hubungkan Simulator ECU saat pertama dibuka agar user langsung bisa mencoba seluruh fitur!
+        connectSimulator(SimulatorScenario.LEAF_ON_MAF)
+    }
+
+    // =====================================================
+    // KONEKSI SIMULATOR & BLUETOOTH ELM327 (CLASSIC + BLE)
+    // =====================================================
+
+    fun connectSimulator(scenario: SimulatorScenario) {
         viewModelScope.launch {
-            ScreenCaptureBus.commands.collect { cmd ->
-                when (cmd) {
-                    OverlayCommand.EvidenceCapturedFeedback -> feedback.evidenceCapturedFeedback()
-                    OverlayCommand.OpenAnalyzeResult -> analyzeCurrentBasket()
-                }
-            }
-        }
-    }
-
-    fun consumeToast() {
-        _uiState.value = _uiState.value.copy(toastMessage = null)
-    }
-
-    fun showToast(msg: String) {
-        _uiState.value = _uiState.value.copy(toastMessage = msg)
-    }
-
-    fun startNewSessionWithCategory(category: ComplaintCategory) {
-        ScreenCaptureBus.resetSessionBasket(preserveVehicle = true)
-        ScreenCaptureBus.updateBasket { it.copy(complaintCategory = category) }
-    }
-
-    fun updateVehicleAndComplaint(
-        vehicle: VehicleProfile,
-        category: ComplaintCategory,
-        complaintText: String
-    ) {
-        ScreenCaptureBus.updateBasket {
-            it.copy(
-                vehicle = vehicle,
-                complaintCategory = category,
-                complaintText = complaintText
-            )
-        }
-    }
-
-    fun addManualDtc(code: String, desc: String, status: DtcStatus = DtcStatus.CURRENT) {
-        val clean = code.trim().uppercase()
-        if (clean.length < 4) return
-        ScreenCaptureBus.updateBasket { b ->
-            val updated = (b.dtcs.filterNot { it.code == clean } + DtcEntry(clean, desc.ifBlank { "Kode DTC manual" }, status))
-            b.copy(dtcChecked = true, dtcs = updated)
-        }
-        feedback.evidenceCapturedFeedback()
-    }
-
-    fun addManualPidSample(pid: CanonicalPid, value: Double, mode: CaptureMode = CaptureMode.SCROLL) {
-        val sample = PidSample(
-            rawName = pid.displayName,
-            pid = pid,
-            value = value,
-            unit = pid.standardUnit,
-            timestampMs = System.currentTimeMillis(),
-            mode = mode
-        )
-        ScreenCaptureBus.updateBasket { b ->
-            if (mode == CaptureMode.DYNAMIC) {
-                b.copy(dynamicSamples = b.dynamicSamples + sample)
-            } else {
-                val filtered = b.scrollSamples.filterNot { it.pid == pid }
-                b.copy(scrollSamples = filtered + sample)
-            }
-        }
-        feedback.clickFeedback()
-    }
-
-    fun runSampleCase(caseIndex: Int, onReadyToOpenResult: () -> Unit) {
-        val sampleBasket = if (caseIndex == 0) {
-            SampleWorkshopCases.avanzaMafStuckCase()
-        } else {
-            SampleWorkshopCases.innovaVacuumLeakCase()
-        }
-        ScreenCaptureBus.setBasket(sampleBasket)
-        analyzeCurrentBasket(onCompleted = onReadyToOpenResult)
-    }
-
-    fun analyzeCurrentBasket(onCompleted: (() -> Unit)? = null) {
-        val basket = ScreenCaptureBus.state.value.basket
-        analyzeBasket(basket = basket, existingId = 0L, onCompleted = onCompleted)
-    }
-
-    fun reanalyzeSession(session: FullDiagnosticSession) {
-        analyzeBasket(basket = session.basket, existingId = session.id)
-    }
-
-    private fun analyzeBasket(
-        basket: EvidenceBasket,
-        existingId: Long,
-        onCompleted: (() -> Unit)? = null
-    ) {
-        if (_uiState.value.isAnalyzing) return
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAnalyzing = true, aiStatusBanner = "Menganalisis 7 aturan EFI...")
-
-            val currentSettings = settings.value
-            val evaluation = EfiRuleEngine.evaluate(basket, currentSettings.thresholds)
-            val healthScore = HealthScoreCalculator.calculate(evaluation)
-
-            // Perbarui tipe sensor terdeteksi di profil
-            val enrichedBasket = basket.copy(
-                vehicle = basket.vehicle.copy(
-                    airSensorType = evaluation.detectedAirSensor,
-                    o2SensorType = evaluation.detectedO2Sensor
+            val vehicle = scenario.toVehicleProfile()
+            obdManager.activeDisplacementCc = vehicle.displacementCc
+            val ok = obdManager.connectSimulator(scenario)
+            if (ok) {
+                _uiState.value = _uiState.value.copy(
+                    activeVehicle = vehicle,
+                    complaintCategory = scenario.defaultComplaint,
+                    complaintText = scenario.defaultComplaintNote,
+                    toastMessage = "Simulator aktif: ${scenario.title}"
                 )
+                refreshDtcBundleSilently()
+                obdManager.startPolling()
+            }
+        }
+    }
+
+    fun switchSimulatorScenario(scenario: SimulatorScenario) {
+        if (connectionState.value.phase != ConnectionPhase.CONNECTED || !connectionState.value.isSimulator) {
+            connectSimulator(scenario)
+            return
+        }
+        obdManager.switchSimulatorScenario(scenario)
+        val vehicle = scenario.toVehicleProfile()
+        _uiState.value = _uiState.value.copy(
+            activeVehicle = vehicle,
+            complaintCategory = scenario.defaultComplaint,
+            complaintText = scenario.defaultComplaintNote,
+            latestInspection = null,
+            toastMessage = "Skenario Simulator: ${scenario.title}"
+        )
+        viewModelScope.launch { refreshDtcBundleSilently() }
+    }
+
+    fun setSimulatorPhase(phase: SimEnginePhase, manualThrottle: Double? = null) {
+        obdManager.setSimulatorEnginePhase(phase, manualThrottle)
+    }
+
+    fun scanBluetoothDevices() {
+        val paired = btScanner.getPairedClassicDevices()
+        _uiState.value = _uiState.value.copy(discoveredDevices = paired, isScanningBt = true)
+        btScanner.startBleScan { found ->
+            val current = _uiState.value.discoveredDevices
+            if (current.none { it.address == found.address }) {
+                _uiState.value = _uiState.value.copy(discoveredDevices = current + found)
+            }
+        }
+    }
+
+    fun stopBluetoothScan() {
+        btScanner.stopBleScan()
+        _uiState.value = _uiState.value.copy(isScanningBt = false)
+    }
+
+    fun connectBluetoothDevice(device: DiscoveredObdDevice) {
+        stopBluetoothScan()
+        val transport = btScanner.createTransport(device)
+        if (transport == null) {
+            postToast("Adaptor Bluetooth tidak tersedia.")
+            return
+        }
+        viewModelScope.launch {
+            val ok = obdManager.connectBluetoothTransport(transport)
+            if (ok) {
+                feedback.evidenceCapturedFeedback()
+                postToast("Terhubung ke ${device.name}!")
+                refreshDtcBundleSilently()
+                obdManager.startPolling()
+            } else {
+                feedback.criticalAlertFeedback()
+                postToast("Gagal terhubung ke ${device.name}. Pastikan kontak mobil ON.")
+            }
+        }
+    }
+
+    fun disconnectObd() {
+        viewModelScope.launch {
+            guidedController.cancelGuided()
+            obdManager.disconnect()
+            postToast("Koneksi OBD diputus.")
+        }
+    }
+
+    // =====================================================
+    // PROFIL MOBIL, KELUHAN & BEFORE-AFTER PAIRING
+    // =====================================================
+
+    fun selectVehiclePreset(preset: IndonesiaVehiclePreset) {
+        val veh = preset.toVehicleProfile()
+        obdManager.activeDisplacementCc = veh.displacementCc
+        _uiState.value = _uiState.value.copy(
+            activeVehicle = veh,
+            toastMessage = "Profil mobil: ${veh.brand} ${veh.model} (${veh.displacementCc} cc)"
+        )
+    }
+
+    fun updateVehicle(vehicle: VehicleProfile) {
+        obdManager.activeDisplacementCc = vehicle.displacementCc
+        _uiState.value = _uiState.value.copy(activeVehicle = vehicle)
+    }
+
+    fun updateComplaint(category: ComplaintCategory, text: String) {
+        _uiState.value = _uiState.value.copy(complaintCategory = category, complaintText = text)
+    }
+
+    fun appendVoiceComplaint(spoken: String) {
+        val cur = _uiState.value.complaintText
+        val merged = if (cur.isBlank()) spoken else "$cur. $spoken"
+        _uiState.value = _uiState.value.copy(complaintText = merged)
+    }
+
+    fun startAfterServicePairing(beforeSession: FullDiagnosticSession) {
+        obdManager.activeDisplacementCc = beforeSession.basket.vehicle.displacementCc
+        _uiState.value = _uiState.value.copy(
+            activeVehicle = beforeSession.basket.vehicle,
+            complaintCategory = beforeSession.basket.complaintCategory,
+            complaintText = "Scan Sesudah Servis (pembanding Sesi #${beforeSession.id})",
+            activeSessionRole = SessionRole.AFTER_SERVICE,
+            pairedBeforeSession = beforeSession,
+            toastMessage = "Mode Scan Sesudah Servis aktif! Jalankan Dokter Memeriksa atau Scan Cepat."
+        )
+    }
+
+    fun resetSessionRoleToGeneral() {
+        _uiState.value = _uiState.value.copy(
+            activeSessionRole = SessionRole.GENERAL,
+            pairedBeforeSession = null
+        )
+    }
+
+    // =====================================================
+    // LIVE MONITOR, BACA/HAPUS DTC AMAN, INSPEKSI MOBIL BEKAS
+    // =====================================================
+
+    fun toggleLivePolling() {
+        if (telemetry.value.isPolling) {
+            obdManager.stopPolling()
+        } else {
+            obdManager.startPolling()
+        }
+    }
+
+    fun refreshDtcAndMode06() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isReadingDtc = true)
+            val bundle = obdManager.readFullDiagnosticBundle()
+            _uiState.value = _uiState.value.copy(
+                isReadingDtc = false,
+                liveDtcBundle = bundle,
+                toastMessage = "Terbaca ${bundle.currentDtcs.size} Aktif, ${bundle.pendingDtcs.size} Pending, ${bundle.permanentDtcs.size} Permanen, ${bundle.mode06Results.size} Mode 06."
             )
+            feedback.evidenceCapturedFeedback()
+        }
+    }
+
+    private suspend fun refreshDtcBundleSilently() {
+        val bundle = obdManager.readFullDiagnosticBundle()
+        _uiState.value = _uiState.value.copy(liveDtcBundle = bundle)
+    }
+
+    /**
+     * FR-62: Hapus DTC (Mode 04) aman — WAJIB simpan snapshot sebelum menghapus agar bukti tidak hilang!
+     */
+    fun safeClearDtcs() {
+        viewModelScope.launch {
+            val preBundle = obdManager.readFullDiagnosticBundle()
+            if (preBundle.allDtcs.isNotEmpty()) {
+                // Auto-backup ke riwayat sebelum hapus
+                val snapBasket = buildBasketFromCurrentData(preBundle, SessionRole.BEFORE_SERVICE)
+                val eval = EfiRuleEngine.evaluate(snapBasket, settings.value.thresholds)
+                val score = HealthScoreCalculator.calculate(eval)
+                val report = com.smartscanning.efi.core.report.OfflineTemplateReportBuilder.build(snapBasket, eval, score)
+                repo.saveSession(basket = snapBasket, evaluation = eval, healthScore = score, report = report)
+            }
+            val cleared = obdManager.clearDtcsMode04()
+            val afterBundle = obdManager.readFullDiagnosticBundle()
+            _uiState.value = _uiState.value.copy(
+                liveDtcBundle = afterBundle,
+                toastMessage = if (cleared) {
+                    "DTC dihapus (Mode 04) & snapshot cadangan otomatis disimpan. Permanent DTC (Mode 0A) tetap dijaga ECU."
+                } else "Gagal menghapus DTC — pastikan kontak ON dan mesin mati."
+            )
+            if (cleared) feedback.evidenceCapturedFeedback() else feedback.criticalAlertFeedback()
+        }
+    }
+
+    /**
+     * FR-20..FR-22: Mode Inspeksi Mobil Bekas Anti-Tipu Reset ECU (1-Klik < 2 Menit).
+     */
+    fun runUsedCarInspection(onSavedSession: (() -> Unit)? = null) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isInspecting = true)
+            val bundle = obdManager.readFullDiagnosticBundle()
+            val basket = buildBasketFromCurrentData(bundle, SessionRole.USED_CAR_INSPECTION)
+            val eval = EfiRuleEngine.evaluate(basket, settings.value.thresholds)
+            val score = HealthScoreCalculator.calculate(eval)
+            val outcome = gemini.generateReport(
+                apiKey = settings.value.geminiApiKey,
+                model = settings.value.geminiModel,
+                basket = basket,
+                eval = eval,
+                score = score
+            )
+            val savedId = repo.saveSession(
+                basket = basket,
+                evaluation = eval,
+                healthScore = score,
+                report = outcome.report
+            )
+            val saved = repo.getSession(savedId)
+            val similar = saved?.let { repo.findSimilarVerifiedCases(it, sessions.value) } ?: emptyList()
 
             _uiState.value = _uiState.value.copy(
-                aiStatusBanner = if (currentSettings.geminiApiKey.isNotBlank()) {
-                    "Menyusun laporan formal dengan Gemini AI..."
-                } else {
-                    "Menyusun laporan template Rule Engine lokal..."
-                }
+                isInspecting = false,
+                liveDtcBundle = bundle,
+                latestInspection = eval.inspectionReport,
+                activeSession = saved,
+                activeBeforePair = null,
+                similarCases = similar,
+                aiStatusBanner = outcome.statusNote
             )
-
-            val aiOutcome = gemini.generateReport(
-                apiKey = currentSettings.geminiApiKey,
-                model = currentSettings.geminiModel,
-                basket = enrichedBasket,
-                eval = evaluation,
-                score = healthScore
-            )
-
-            val existingVerification = if (existingId > 0L) {
-                repository.getSession(existingId)?.verification ?: VerificationRecord()
-            } else VerificationRecord()
-
-            val savedId = repository.saveSession(
-                existingId = existingId,
-                basket = enrichedBasket,
-                evaluation = evaluation,
-                healthScore = healthScore,
-                report = aiOutcome.report,
-                verification = existingVerification
-            )
-            val savedSession = repository.getSession(savedId)
-
-            if (evaluation.findings.any { it.severity == Severity.KRITIS }) {
+            if (eval.inspectionReport?.redFlags?.isNotEmpty() == true) {
                 feedback.criticalAlertFeedback()
             } else {
                 feedback.evidenceCapturedFeedback()
             }
-
-            _uiState.value = _uiState.value.copy(
-                isAnalyzing = false,
-                activeSession = savedSession,
-                selectedFinding = savedSession?.evaluation?.findings?.firstOrNull(),
-                aiStatusBanner = aiOutcome.statusNote
-            )
-            onCompleted?.invoke()
+            onSavedSession?.invoke()
         }
     }
 
-    fun openSession(session: FullDiagnosticSession) {
+    // =====================================================
+    // ANALISIS FULL REKAM MEDIS (DARI DOKTER MEMERIKSA / LIVE SCAN)
+    // =====================================================
+
+    fun finalizeGuidedAndAnalyze(onReady: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isAnalyzing = true)
+            val bundle = obdManager.readFullDiagnosticBundle()
+            val role = _uiState.value.activeSessionRole
+            val baseBasket = buildBasketFromCurrentData(bundle, role)
+            val enrichedBasket = guidedController.applyCollectedEvidenceToBasket(baseBasket)
+            runAnalysisAndSave(enrichedBasket, onReady)
+        }
+    }
+
+    fun runQuickLiveAnalysis(onReady: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isAnalyzing = true)
+            val bundle = obdManager.readFullDiagnosticBundle()
+            val role = _uiState.value.activeSessionRole
+            val basket = buildBasketFromCurrentData(bundle, role)
+            runAnalysisAndSave(basket, onReady)
+        }
+    }
+
+    private suspend fun runAnalysisAndSave(basket: EvidenceBasket, onReady: () -> Unit) {
+        val eval = EfiRuleEngine.evaluate(basket, settings.value.thresholds)
+        val score = HealthScoreCalculator.calculate(eval)
+        val outcome = gemini.generateReport(
+            apiKey = settings.value.geminiApiKey,
+            model = settings.value.geminiModel,
+            basket = basket,
+            eval = eval,
+            score = score
+        )
+        val savedId = repo.saveSession(
+            basket = basket,
+            evaluation = eval,
+            healthScore = score,
+            report = outcome.report
+        )
+        val saved = repo.getSession(savedId)
+        val beforePair = _uiState.value.pairedBeforeSession
+            ?: saved?.pairedBeforeSessionId?.let { repo.getSession(it) }
+        val similar = saved?.let { repo.findSimilarVerifiedCases(it, sessions.value) } ?: emptyList()
+
         _uiState.value = _uiState.value.copy(
-            activeSession = session,
-            selectedFinding = session.evaluation.findings.firstOrNull(),
-            aiStatusBanner = if (session.report.source == "GEMINI_AI") "Laporan AI Gemini" else "Laporan Template Offline"
+            isAnalyzing = false,
+            activeSession = saved,
+            activeBeforePair = beforePair,
+            similarCases = similar,
+            aiStatusBanner = outcome.statusNote,
+            activeSessionRole = SessionRole.GENERAL,
+            pairedBeforeSession = null
+        )
+        if (eval.findings.any { it.severity == com.smartscanning.efi.core.model.Severity.KRITIS }) {
+            feedback.criticalAlertFeedback()
+        } else {
+            feedback.evidenceCapturedFeedback()
+        }
+        obdManager.startPolling()
+        onReady()
+    }
+
+    private fun buildBasketFromCurrentData(bundle: FullDtcBundle, role: SessionRole): EvidenceBasket {
+        val liveList = telemetry.value.values.values.toList()
+        return EvidenceBasket(
+            vehicle = _uiState.value.activeVehicle,
+            complaintCategory = _uiState.value.complaintCategory,
+            complaintText = _uiState.value.complaintText,
+            dtcChecked = true,
+            dtcs = bundle.allDtcs,
+            freezeFrame = bundle.freezeFrame,
+            scrollSamples = liveList,
+            mode06Results = bundle.mode06Results,
+            readiness = bundle.readiness,
+            vinLocal = bundle.vinLocal,
+            dongleProfile = connectionState.value.dongleProfile,
+            sessionRole = role,
+            pairedBeforeSessionId = _uiState.value.pairedBeforeSession?.id
         )
     }
 
-    fun selectFinding(finding: DiagnosticFinding?) {
+    fun openSession(session: FullDiagnosticSession) {
+        viewModelScope.launch {
+            val beforePair = session.pairedBeforeSessionId?.let { repo.getSession(it) }
+            val similar = repo.findSimilarVerifiedCases(session, sessions.value)
+            _uiState.value = _uiState.value.copy(
+                activeSession = session,
+                activeBeforePair = beforePair,
+                similarCases = similar,
+                aiStatusBanner = if (session.report.source == "GEMINI_AI") {
+                    "Laporan tersimpan (Gemini AI • ${session.evaluation.ruleEngineVersion})"
+                } else {
+                    "Laporan tersimpan (Rule Engine Offline • ${session.evaluation.ruleEngineVersion})"
+                }
+            )
+        }
+    }
+
+    fun reanalyzeSession(session: FullDiagnosticSession) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isAnalyzing = true)
+            val eval = EfiRuleEngine.evaluate(session.basket, settings.value.thresholds)
+            val score = HealthScoreCalculator.calculate(eval)
+            val outcome = gemini.generateReport(
+                apiKey = settings.value.geminiApiKey,
+                model = settings.value.geminiModel,
+                basket = session.basket,
+                eval = eval,
+                score = score
+            )
+            repo.saveSession(
+                existingId = session.id,
+                basket = session.basket,
+                evaluation = eval,
+                healthScore = score,
+                report = outcome.report,
+                verification = session.verification
+            )
+            val refreshed = repo.getSession(session.id)
+            _uiState.value = _uiState.value.copy(
+                isAnalyzing = false,
+                activeSession = refreshed,
+                aiStatusBanner = outcome.statusNote
+            )
+        }
+    }
+
+    fun selectFinding(finding: DiagnosticFinding) {
         _uiState.value = _uiState.value.copy(selectedFinding = finding)
     }
 
@@ -253,11 +479,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 photoUri = photoUri,
                 verifiedAtMs = System.currentTimeMillis()
             )
-            repository.updateVerification(sessionId, record)
-            val refreshed = repository.getSession(sessionId)
+            repo.updateVerification(sessionId, record)
+            val updated = repo.getSession(sessionId)
             _uiState.value = _uiState.value.copy(
-                activeSession = refreshed,
-                toastMessage = "Hasil pembongkaran tersimpan ke Rekam Medis Bengkel."
+                activeSession = updated,
+                toastMessage = "Verifikasi hasil bongkar disimpan ke Memori Bengkel!"
             )
             feedback.evidenceCapturedFeedback()
         }
@@ -265,63 +491,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteSession(sessionId: Long) {
         viewModelScope.launch {
-            repository.deleteSession(sessionId)
+            repo.deleteSession(sessionId)
             if (_uiState.value.activeSession?.id == sessionId) {
                 _uiState.value = _uiState.value.copy(activeSession = null)
             }
-            showToast("Rekam medis dihapus.")
+            postToast("Riwayat sesi dihapus.")
+        }
+    }
+
+    // =====================================================
+    // EKSPOR KARTU REKAM MEDIS WA (PNG / PDF) & CSV / JSON
+    // =====================================================
+
+    fun exportMedicalCardPng(session: FullDiagnosticSession, beforePair: FullDiagnosticSession?, onReady: (File) -> Unit) {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                MedicalCardGenerator.generatePngCard(app, session, settings.value.workshopProfile, beforePair)
+            }
+            onReady(file)
+        }
+    }
+
+    fun exportMedicalCardPdf(session: FullDiagnosticSession, beforePair: FullDiagnosticSession?, onReady: (File) -> Unit) {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                MedicalCardGenerator.generatePdfCard(app, session, settings.value.workshopProfile, beforePair)
+            }
+            onReady(file)
         }
     }
 
     fun exportCsv(onFileReady: (File) -> Unit) {
-        viewModelScope.launch {
-            val file = repository.exportSessionsToCsv(app)
-            onFileReady(file)
-        }
+        viewModelScope.launch { onFileReady(repo.exportSessionsToCsv(app)) }
     }
 
     fun exportJson(onFileReady: (File) -> Unit) {
-        viewModelScope.launch {
-            val file = repository.exportSessionsToJson(app)
-            onFileReady(file)
-        }
+        viewModelScope.launch { onFileReady(repo.exportSessionsToJson(app)) }
     }
 
-    fun togglePhase0Diagnostic(enable: Boolean) {
-        ScreenCaptureBus.inspectAnyPackageForPhase0 = enable
-        ScreenCaptureBus.startTask(
-            if (enable) ActiveCaptureTask.PHASE0_DIAGNOSTIC_INSPECT else ActiveCaptureTask.IDLE
-        )
+    // =====================================================
+    // PENGATURAN
+    // =====================================================
+
+    fun completeOnboarding() = prefs.markOnboardingCompleted()
+    fun setThemeMode(mode: ThemeMode) = prefs.updateTheme(mode)
+    fun setSoundEnabled(enabled: Boolean) { prefs.updateSound(enabled); feedback.soundEnabled = enabled }
+    fun setHapticEnabled(enabled: Boolean) { prefs.updateHaptic(enabled); feedback.hapticEnabled = enabled }
+    fun setVoiceGuidanceEnabled(enabled: Boolean) { prefs.updateVoiceGuidance(enabled); guidedController.setVoiceEnabled(enabled) }
+    fun setAnimationLevel(level: AnimationLevel) = prefs.updateAnimationLevel(level)
+    fun setGeminiApiKey(key: String) { prefs.updateGeminiApiKey(key); postToast("Kunci API Gemini disimpan terenkripsi.") }
+    fun setGeminiModel(model: String) = prefs.updateGeminiModel(model)
+    fun updateWorkshopProfile(profile: WorkshopProfile) { prefs.updateWorkshopProfile(profile); postToast("Profil bengkel diperbarui.") }
+    fun updateThresholds(thresholds: RuleThresholds) { prefs.updateThresholds(thresholds); postToast("Ambang aturan EFI diperbarui.") }
+    fun resetThresholds() { prefs.resetThresholds(); postToast("Ambang aturan dikembalikan ke bawaan.") }
+
+    fun postToast(message: String) {
+        _uiState.value = _uiState.value.copy(toastMessage = message)
     }
 
-    // Settings mutations
-    fun setThemeMode(mode: ThemeMode) = preferences.updateTheme(mode)
-    fun setSoundEnabled(enabled: Boolean) {
-        preferences.updateSound(enabled)
-        feedback.soundEnabled = enabled
+    fun consumeToast() {
+        _uiState.value = _uiState.value.copy(toastMessage = null)
     }
-    fun setHapticEnabled(enabled: Boolean) {
-        preferences.updateHaptic(enabled)
-        feedback.hapticEnabled = enabled
-    }
-    fun setAnimationLevel(level: AnimationLevel) = preferences.updateAnimationLevel(level)
-    fun setGeminiApiKey(key: String) {
-        preferences.updateGeminiApiKey(key)
-        showToast("Kunci API tersimpan terenkripsi di perangkat.")
-    }
-    fun setGeminiModel(model: String) = preferences.updateGeminiModel(model)
-    fun setOverlayOnlyOnDiagzone(only: Boolean) = preferences.updateOverlayOnlyOnDiagzone(only)
-    fun setAllowlist(prefixes: String) {
-        preferences.updateAllowlist(prefixes)
-        ScreenCaptureBus.allowlistPrefixes = prefixes.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-    }
-    fun updateThresholds(thresholds: RuleThresholds) {
-        preferences.updateThresholds(thresholds)
-        showToast("Ambang batas aturan EFI diperbarui.")
-    }
-    fun resetThresholds() {
-        preferences.resetThresholds()
-        showToast("Ambang batas dikembalikan ke hipotesis awal.")
-    }
-    fun completeOnboarding() = preferences.markOnboardingCompleted()
 }

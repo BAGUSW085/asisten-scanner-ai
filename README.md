@@ -1,26 +1,15 @@
-# Asisten Smart Scanning (Android — Kotlin & Jetpack Compose)
+# AGOS SCANNING — APK Scanner Mesin Bensin EFI Murni (ELM327 / vLinker & Simulator)
 
-Aplikasi pendamping diagnostik mesin bensin **EFI** (*Floating Diagnostic Companion*) bergaya **Skeuomorphism — "Rekam Medis Mobil"** untuk perangkat **Samsung Galaxy A32** yang berjalan melayang di atas **Diagzone Pro 2 (Thinkdiag 2)**.
+Aplikasi scanner diagnostik mesin bensin **EFI** Android (Kotlin & Jetpack Compose) bergaya **Neumorphism (Soft UI — Terang Soft Pearl & Gelap Soft Gunmetal)** yang bekerja **100% langsung dengan Bluetooth ELM327 / vLinker** dan dilengkapi **Simulator ECU 6 Skenario** agar dapat langsung diuji penuh di HP sebelum dongle fisik tiba.
 
-## Fitur Utama (Sesuai PRD v0.2)
-- **Tombol Melayang Ringan (*Floating Stethoscope Overlay*):** Gelembung stetoskop, panel Keranjang Bukti 4 slot, dan strip tipis di tepi atas saat merekam (`Tangkap Scroll` & `Pantau Gerak 10 Detik`) tanpa mengganggu performa Diagzone Pro 2.
-- **Lapisan Input Modular (Terpisah dari Core):**
-  - **Rencana A (Utama):** `DiagzoneAccessibilityService` (allowlist paket scanner, ekstraksi DTC, Freeze Frame, Live Data Scroll deduplikasi, dan Pantau Gerak berstempel waktu).
-  - **Rencana B (Cadangan):** `ScreenOcrFallback` (`MediaProjection` + Google ML Kit Text Recognition on-device).
-  - **Input Suara & Manual:** `SpeechRecognizer` Bahasa Indonesia untuk keluhan + input/koreksi manual PID/DTC.
-  - **Uji Fase 0 Built-in:** Menu diagnostik langsung di halaman Onboarding/Pengaturan untuk menguji keterbacaan teks layar Diagzone Pro 2.
-- **Otak Diagnosa EFI Lokal (Offline, Deterministik):**
-  - Kamus alias PID untuk Toyota, Daihatsu, Honda, Mitsubishi, Suzuki, Nissan + normalisasi satuan (`°F→°C`, `inHg/psi/mmHg→kPa`, `mV→V`).
-  - Deteksi otomatis sensor **MAF vs MAP** dan **O2 Narrowband vs Wideband A/F Sensor Toyota (~3,3 V)**.
-  - **7 Aturan EFI (R1–R7)** dengan ambang batas yang dapat dikalibrasi di Pengaturan.
-  - **Indeks Bantu Kesehatan Mesin (0–100)** + pemetaan 5 sistem (`Udara`, `BBM`, `Pengapian`, `Pendingin`, `Listrik`), dibatasi maksimum 59 apabila ada temuan Kritis, dan menandai sistem tanpa data sebagai *Tidak dinilai*.
-- **Lapisan AI Formal (Google Gemini Interactions API):**
-  - Menggunakan `POST /v1/interactions` (`gemini-4-hydrogen`, `store = false`, hanya data teknis anonim tanpa plat/VIN).
-  - Kunci API disimpan terenkripsi (`EncryptedSharedPreferences` AES-256).
-  - Fallback otomatis ke laporan template Rule Engine offline jika tanpa internet atau kunci API belum diisi.
-- **Visualisasi "Rekam Medis Mobil" (Skeuomorphism Terang / Gelap / Ikuti Sistem):**
-  - Gauge Analog berbingkai logam, Radar 5 Sistem, Diagram Jalur Mesin (`Udara → BBM → Api → Buang`) interaktif, Grafik Pantau Gerak `RPM vs MAF/MAP/STFT`, Mode Belajar (Tips, Glosarium 12 PID, Mini-Kuis), Riwayat + Verifikasi Hasil Bongkar, Statistik Akurasi Bengkel, serta Ekspor CSV/JSON.
+## 6 Fitur Pembeda Utama
+1. **Mode "Dokter Memeriksa" (4 Tahap + Panduan Suara TTS Bahasa Indonesia):** Memandu pengujian KOEO (`ECT vs IAT`, `MAP vs BARO`), Cranking (`Drop Aki < 9,6V` & `Sinyal CKP`), Idle Panas + Beban AC/Alternator, hingga Tahan 2.500 RPM & Geber Singkat (*Snap Throttle*) + Safety Interlock (`VSS > 3 km/h`).
+2. **Kalkulator Efisiensi Volumetrik (VE%) Real-Time:** Rumus fisika *Ideal Gas Law* berbasis kapasitas CC mobil dengan *guardrail* ketat WOT/Snap untuk mendeteksi knalpot/katalis mampet, filter udara buntu, atau MAF kotor parah.
+3. **Mode "Inspeksi Mobil Bekas" (Anti-Tipu Reset ECU):** Membaca jarak & waktu sejak DTC dihapus (`PID 01 31` & `01 4E`), status *I/M Readiness* (`01 01`), **Mode 06 Misfire Dini per Silinder**, **Mode 07 Pending DTC**, **Mode 0A Permanent DTC**, dan **Mode 09 VIN lokal**.
+4. **Kartu Rekam Medis Before–After Servis (1-Klik WhatsApp):** Merender kartu PNG & PDF beridentitas bengkel Anda untuk dikirim langsung ke WhatsApp pelanggan.
+5. **Otak Diagnosa EFI v2.0 (10 Aturan R1–R10 Offline) + AI Checklist Biaya (Rp 0 → Mahal) + Memori Bengkel:** Menggabungkan keluhan suara mekanik, aturan deterministik offline, verifikasi hasil bongkar, dan opsional narasi Gemini AI.
+6. **Indonesia-First & ELM327 Auto-Doctor:** 16 preset mobil populer Indonesia, kamus DTC Bahasa Indonesia, serta deteksi kualitas chip dongle otomatis (Tier A STN/vLinker, Tier B ELM327 v1.5 PIC18F25K80, Tier C Safe Mode).
 
-## Uji Fase 0 (Sebelum Uji di Mobil Nyata)
-1. **Langsung di dalam APK:** Buka menu *Izin & Fase 0* → aktifkan *Uji Fase 0* → buka layar Live Data (mode daftar) di Diagzone Pro 2 → kembali ke APK untuk melihat jumlah teks dan PID yang terbaca.
-2. **Atau via Kabel USB dari Laptop:** Jalankan `uji_fase0_diagzone.bat` saat Samsung A32 terhubung dengan USB Debugging aktif dan Diagzone Pro 2 terbuka di layar Live Data.
+## Cara Build & Install APK
+1. Jalankan `build_apk.bat` untuk menjalankan seluruh unit test dan menyusun `app/build/outputs/apk/debug/app-debug.apk`.
+2. Jalankan `install_ke_samsung_a32.bat` (dengan USB Debugging aktif) atau salin `app-debug.apk` langsung ke HP Android Anda.

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,21 +50,23 @@ import com.smartscanning.efi.core.model.EngineSystem
 import com.smartscanning.efi.core.model.PidSample
 import com.smartscanning.efi.core.model.SystemHealthDetail
 import com.smartscanning.efi.ui.theme.LocalAnimationLevel
-import com.smartscanning.efi.ui.theme.LocalSkeuoPalette
+import com.smartscanning.efi.ui.theme.LocalNeuPalette
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * FR-60 & §8.2: Gauge Analog Skor Kesehatan Mesin (0–100) dengan bingkai logam, kaca cembung,
- * dan jarum bergerak dengan sedikit overshoot (fisika pegas).
+ * Gauge Neumorphism Skor Kesehatan Mesin (0–100) dengan ring timbul lembut,
+ * sumur dial cekung, busur warna kontras, dan jarum berpegas.
  */
 @Composable
 fun AnalogHealthGauge(
     score: Int,
-    size: Dp = 158.dp,
+    size: Dp = 166.dp,
+    label: String = "SKOR MESIN",
     modifier: Modifier = Modifier
 ) {
+    val p = LocalNeuPalette.current
     val animLevel = LocalAnimationLevel.current
     var target by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(score) { target = score.coerceIn(0, 100).toFloat() }
@@ -71,107 +74,94 @@ fun AnalogHealthGauge(
     val animatedScore by animateFloatAsState(
         targetValue = target,
         animationSpec = if (animLevel == AnimationLevel.PENUH) {
-            spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessLow)
+            spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow)
         } else {
             spring(dampingRatio = 1f, stiffness = Spring.StiffnessHigh)
         },
-        label = "gaugeNeedle"
+        label = "neuHealthNeedle"
     )
 
     val scoreColor = when {
-        score < 50 -> Color(0xFFFF4D4D)
-        score < 75 -> Color(0xFFFFB42B)
-        else -> Color(0xFF3DDC84)
+        score < 50 -> p.danger
+        score < 75 -> p.warning
+        else -> p.success
     }
 
-    Box(contentAlignment = Alignment.Center, modifier = modifier.size(size)) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .neuShadow(p.lightShadow, p.darkShadow, cornerRadius = size / 2, offset = 6.dp, blurRadius = 12.dp)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(p.surfaceElevated, p.surface)))
+            .border(1.5.dp, p.subtleBorder, CircleShape)
+    ) {
         Canvas(modifier = Modifier.size(size)) {
             val cx = this.size.width / 2f
             val cy = this.size.height / 2f
             val r = this.size.minDimension / 2f
 
-            // Bezel logam luar & dalam
-            drawCircle(
-                brush = Brush.linearGradient(
-                    listOf(Color(0xFFF3F3F0), Color(0xFFB5B7B5), Color(0xFF6B6E72), Color(0xFFDADCDC))
-                ),
-                radius = r
-            )
-            drawCircle(
-                brush = Brush.linearGradient(
-                    listOf(Color(0xFF3E4145), Color(0xFF939698), Color(0xFFE6E6E3))
-                ),
-                radius = r * 0.91f
-            )
-            // Muka dial gelap
+            // Sumur dial cekung
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf(Color(0xFF143530), Color(0xFF05100F)),
-                    center = Offset(cx, cy * 0.85f),
-                    radius = r * 0.9f
+                    listOf(p.gaugeFaceBottom, p.gaugeFaceTop),
+                    center = Offset(cx, cy),
+                    radius = r * 0.86f
                 ),
                 radius = r * 0.84f
             )
 
-            // Busur zona warna (-210° s.d. +30° -> total 240° sweep)
-            val arcR = r * 0.74f
+            // Track busur latar belakang
+            val arcR = r * 0.72f
             val arcTopLeft = Offset(cx - arcR, cy - arcR)
             val arcSize = Size(arcR * 2f, arcR * 2f)
-            val stroke = Stroke(width = r * 0.065f, cap = StrokeCap.Butt)
+            val trackStroke = Stroke(width = r * 0.085f, cap = StrokeCap.Round)
+            drawArc(
+                color = p.chartGrid.copy(alpha = 0.25f),
+                startAngle = 150f,
+                sweepAngle = 240f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = trackStroke
+            )
 
-            drawArc(Color(0xFFFF4D4D), startAngle = 150f, sweepAngle = 118f, useCenter = false, topLeft = arcTopLeft, size = arcSize, style = stroke)
-            drawArc(Color(0xFFFFB42B), startAngle = 268f, sweepAngle = 60f, useCenter = false, topLeft = arcTopLeft, size = arcSize, style = stroke)
-            drawArc(Color(0xFF3DDC84), startAngle = 328f, sweepAngle = 62f, useCenter = false, topLeft = arcTopLeft, size = arcSize, style = stroke)
+            // Busur progres aktif
+            val sweep = (animatedScore / 100f) * 240f
+            drawArc(
+                brush = Brush.sweepGradient(listOf(p.danger, p.warning, p.success, p.accent)),
+                startAngle = 150f,
+                sweepAngle = sweep.coerceAtLeast(4f),
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = trackStroke
+            )
 
-            // Garis skala tick 0..100
-            for (i in 0..20) {
-                val deg = 150.0 + i * 12.0
-                val rad = deg * PI / 180.0
-                val major = i % 2 == 0
-                val rIn = r * (if (major) 0.59f else 0.64f)
-                val rOut = r * 0.71f
-                drawLine(
-                    color = Color(0xFFDDF5F0),
-                    start = Offset(cx + (cos(rad) * rIn).toFloat(), cy + (sin(rad) * rIn).toFloat()),
-                    end = Offset(cx + (cos(rad) * rOut).toFloat(), cy + (sin(rad) * rOut).toFloat()),
-                    strokeWidth = if (major) 2.6f else 1.3f,
-                    cap = StrokeCap.Round
-                )
-            }
-
-            // Jarum penunjuk (-120° = 0, +120° = 100 relatif ke atas)
+            // Jarum penunjuk (-120° = 0, +120° = 100)
             val needleAngle = -120f + (animatedScore / 100f) * 240f
             rotate(degrees = needleAngle, pivot = Offset(cx, cy)) {
                 val needlePath = Path().apply {
-                    moveTo(cx, cy - r * 0.66f)
-                    lineTo(cx + r * 0.036f, cy + r * 0.12f)
-                    lineTo(cx - r * 0.036f, cy + r * 0.12f)
+                    moveTo(cx, cy - r * 0.62f)
+                    lineTo(cx + r * 0.042f, cy + r * 0.12f)
+                    lineTo(cx - r * 0.042f, cy + r * 0.12f)
                     close()
                 }
-                drawPath(needlePath, Color(0xFFFF5A3C))
+                drawPath(needlePath, scoreColor)
             }
 
-            // Poros tengah logam
+            // Poros tengah
             drawCircle(
-                brush = Brush.radialGradient(listOf(Color(0xFFEFEFEF), Color(0xFF55585C))),
-                radius = r * 0.10f,
+                brush = Brush.radialGradient(listOf(p.surfaceElevated, p.darkShadow)),
+                radius = r * 0.11f,
                 center = Offset(cx, cy)
             )
-
-            // Kilau kaca cembung
-            val glassPath = Path().apply {
-                moveTo(cx - r * 0.65f, cy - r * 0.25f)
-                quadraticTo(cx - r * 0.2f, cy - r * 0.75f, cx + r * 0.55f, cy - r * 0.45f)
-                lineTo(cx, cy)
-                close()
-            }
-            drawPath(glassPath, Color.White.copy(alpha = 0.14f))
+            drawCircle(scoreColor, radius = r * 0.05f, center = Offset(cx, cy))
         }
 
-        // Angka skor digital di bagian bawah dial
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = size * 0.46f)
+            modifier = Modifier.padding(top = size * 0.48f)
         ) {
             Text(
                 text = "$score",
@@ -180,26 +170,82 @@ fun AnalogHealthGauge(
                 color = scoreColor
             )
             Text(
-                text = "SKOR MESIN",
+                text = label,
                 fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.8.sp,
-                color = Color(0xFF9FCFC6)
+                color = p.textSecondary
             )
         }
     }
 }
 
 /**
- * FR-61: Radar 5 Sistem Mesin (Udara, BBM, Pengapian, Pendingin, Listrik).
- * Sistem yang tidak dinilai digambar abu-abu (bukan 100) sesuai §7.4.
+ * Gauge Neumorphism Live Telemetri (untuk RPM & Efisiensi Volumetrik VE% di Live Monitor).
+ */
+@Composable
+fun NeuLiveDial(
+    title: String,
+    value: Double,
+    maxValue: Double,
+    unit: String,
+    accentColor: Color,
+    size: Dp = 148.dp,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalNeuPalette.current
+    val ratio = (value / maxValue.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+    val animRatio by animateFloatAsState(
+        targetValue = ratio,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow),
+        label = "liveDial"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .neuShadow(p.lightShadow, p.darkShadow, cornerRadius = size / 2, offset = 5.dp, blurRadius = 10.dp)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(p.surfaceElevated, p.surface)))
+            .border(1.2.dp, p.subtleBorder, CircleShape)
+    ) {
+        Canvas(modifier = Modifier.size(size)) {
+            val cx = this.size.width / 2f
+            val cy = this.size.height / 2f
+            val r = this.size.minDimension / 2f
+            drawCircle(p.insetSurface, radius = r * 0.83f)
+
+            val arcR = r * 0.72f
+            val topLeft = Offset(cx - arcR, cy - arcR)
+            val arcSize = Size(arcR * 2f, arcR * 2f)
+            val stroke = Stroke(width = r * 0.09f, cap = StrokeCap.Round)
+
+            drawArc(p.chartGrid.copy(alpha = 0.22f), 145f, 250f, false, topLeft, arcSize, style = stroke)
+            drawArc(accentColor, 145f, (animRatio * 250f).coerceAtLeast(3f), false, topLeft, arcSize, style = stroke)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = p.textSecondary)
+            Text(
+                text = if (maxValue >= 1000) "${value.toInt()}" else "%.1f".format(value),
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Black,
+                color = p.textPrimary
+            )
+            Text(unit, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accentColor)
+        }
+    }
+}
+
+/**
+ * Radar 5 Sistem Mesin (Udara, BBM, Pengapian, Pendingin, Listrik).
  */
 @Composable
 fun SystemRadarChart(
     details: List<SystemHealthDetail>,
     modifier: Modifier = Modifier
 ) {
-    val p = LocalSkeuoPalette.current
+    val p = LocalNeuPalette.current
     val ordered = EngineSystem.entries.map { sys ->
         details.firstOrNull { it.system == sys }
             ?: SystemHealthDetail(sys, null, false, "Tidak dinilai")
@@ -208,7 +254,7 @@ fun SystemRadarChart(
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.fillMaxWidth()) {
         Canvas(
             modifier = Modifier
-                .size(195.dp)
+                .size(192.dp)
                 .padding(8.dp)
         ) {
             val cx = size.width / 2f
@@ -220,7 +266,6 @@ fun SystemRadarChart(
                 Offset(cx + (cos(a) * maxR * ratio).toFloat(), cy + (sin(a) * maxR * ratio).toFloat())
             }
 
-            // Grid poligon 33%, 66%, 100%
             listOf(0.33f, 0.66f, 1f).forEach { ring ->
                 val gridPath = Path().apply {
                     for (i in 0 until 5) {
@@ -229,59 +274,54 @@ fun SystemRadarChart(
                     }
                     close()
                 }
-                drawPath(gridPath, p.monitorLine.copy(alpha = 0.32f), style = Stroke(1.3f))
+                drawPath(gridPath, p.chartGrid.copy(alpha = 0.35f), style = Stroke(1.3f))
             }
 
-            // Sumbu radial
             for (i in 0 until 5) {
-                val end = pointAt(i, 1f)
-                drawLine(p.monitorLine.copy(alpha = 0.25f), Offset(cx, cy), end, strokeWidth = 1.2f)
+                drawLine(p.chartGrid.copy(alpha = 0.25f), Offset(cx, cy), pointAt(i, 1f), strokeWidth = 1.2f)
             }
 
-            // Poligon data
             val dataPath = Path().apply {
                 ordered.forEachIndexed { i, d ->
-                    val ratio = if (d.assessed && d.score != null) (d.score / 100f).coerceIn(0.12f, 1f) else 0.15f
+                    val ratio = if (d.assessed && d.score != null) (d.score / 100f).coerceIn(0.14f, 1f) else 0.14f
                     val pt = pointAt(i, ratio)
                     if (i == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
                 }
                 close()
             }
-            drawPath(dataPath, p.monitorLine.copy(alpha = 0.24f))
-            drawPath(dataPath, p.monitorLine, style = Stroke(2.6f))
+            drawPath(dataPath, p.chartLine.copy(alpha = 0.22f))
+            drawPath(dataPath, p.chartLine, style = Stroke(2.8f))
 
-            // Titik tiap sistem
             ordered.forEachIndexed { i, d ->
-                val ratio = if (d.assessed && d.score != null) (d.score / 100f).coerceIn(0.12f, 1f) else 0.15f
+                val ratio = if (d.assessed && d.score != null) (d.score / 100f).coerceIn(0.14f, 1f) else 0.14f
                 val pt = pointAt(i, ratio)
                 val dotColor = when {
-                    !d.assessed -> Color(0xFF7D8590)
-                    (d.score ?: 0) < 50 -> Color(0xFFFF4D4D)
-                    (d.score ?: 0) < 75 -> Color(0xFFFFB42B)
-                    else -> p.monitorLine
+                    !d.assessed -> p.chartGrid
+                    (d.score ?: 0) < 50 -> p.danger
+                    (d.score ?: 0) < 75 -> p.warning
+                    else -> p.success
                 }
-                drawCircle(dotColor, radius = 5.5f, center = pt)
+                drawCircle(dotColor, radius = 6f, center = pt)
             }
         }
 
-        // Legenda nilai tiap sistem di bawah radar (terbaca jelas & tidak hanya bergantung warna)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             ordered.forEach { d ->
                 val textColor = when {
-                    !d.assessed -> Color(0xFF8C969E)
-                    (d.score ?: 0) < 50 -> Color(0xFFFF6B6B)
-                    (d.score ?: 0) < 75 -> Color(0xFFFFC145)
-                    else -> p.monitorLine
+                    !d.assessed -> p.textSecondary
+                    (d.score ?: 0) < 50 -> p.danger
+                    (d.score ?: 0) < 75 -> p.warning
+                    else -> p.success
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(d.system.label, fontSize = 10.sp, color = p.monitorText, fontWeight = FontWeight.Bold)
+                    Text(d.system.label, fontSize = 10.5.sp, color = p.textSecondary, fontWeight = FontWeight.Bold)
                     Text(
                         text = if (d.assessed && d.score != null) "${d.score}" else "N/A",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black,
                         color = textColor
                     )
                 }
@@ -291,8 +331,7 @@ fun SystemRadarChart(
 }
 
 /**
- * FR-62: Diagram Jalur Mesin (Udara → BBM → Api → Buang) dengan LED titik curiga berkedip
- * dan dapat disentuh untuk membuka penjelasan "Kenapa?".
+ * Diagram Jalur Mesin Interaktif Neumorphism (Udara → BBM → Api → Buang).
  */
 @Composable
 fun EngineFlowDiagram(
@@ -300,11 +339,12 @@ fun EngineFlowDiagram(
     onNodeClicked: (EngineSystem) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val p = LocalNeuPalette.current
     val nodes = listOf(
-        Triple("UDARA", "MAF/MAP", EngineSystem.UDARA),
-        Triple("BBM", "Trim/Inj", EngineSystem.BBM),
+        Triple("UDARA", "MAF/MAP/VE", EngineSystem.UDARA),
+        Triple("BBM", "Trim/Pump", EngineSystem.BBM),
         Triple("API", "Koil/Busi", EngineSystem.PENGAPIAN),
-        Triple("BUANG", "O2/AF", EngineSystem.PENDINGIN)
+        Triple("BUANG", "O2/Katalis", EngineSystem.PENDINGIN)
     )
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -314,49 +354,42 @@ fun EngineFlowDiagram(
         ) {
             nodes.forEachIndexed { idx, (title, sub, sys) ->
                 val isSuspect = sys in suspectSystems || (idx == 3 && EngineSystem.BBM in suspectSystems)
+                val accent = if (isSuspect) p.danger else p.success
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                if (isSuspect) listOf(Color(0xFF4A1F24), Color(0xFF2B1014))
-                                else listOf(Color(0xFF234743), Color(0xFF122C29))
-                            )
-                        )
-                        .border(
-                            width = if (isSuspect) 1.5.dp else 1.dp,
-                            color = if (isSuspect) Color(0xFFFF5252) else Color(0xFF3A6A64),
-                            shape = RoundedCornerShape(10.dp)
-                        )
+                        .neuShadow(p.lightShadow, p.darkShadow, cornerRadius = 14.dp, offset = 3.dp, blurRadius = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isSuspect) p.danger.copy(alpha = 0.14f) else p.surfaceElevated)
+                        .border(1.3.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                         .clickable { onNodeClicked(sys) }
-                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                        .padding(vertical = 10.dp, horizontal = 4.dp)
                 ) {
                     StatusLed(
                         ledColor = if (isSuspect) LedColor.RED else LedColor.GREEN,
                         size = 11.dp,
                         blink = isSuspect
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(title, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFD6FAF2))
-                    Text(sub, fontSize = 9.5.sp, color = Color(0xFF8CD9CB))
+                    Spacer(Modifier.height(5.dp))
+                    Text(title, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = p.textPrimary)
+                    Text(sub, fontSize = 9.sp, color = p.textSecondary, maxLines = 1)
                 }
                 if (idx < nodes.lastIndex) {
                     Box(
                         modifier = Modifier
-                            .width(12.dp)
-                            .height(5.dp)
-                            .background(Brush.verticalGradient(listOf(Color(0xFFA0A8AD), Color(0xFF535B60))))
+                            .width(10.dp)
+                            .height(3.dp)
+                            .background(p.chartGrid.copy(alpha = 0.45f))
                     )
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
-            text = "Sentuh blok jalur untuk membuka penjelasan logika sistem terkait.",
+            text = "Sentuh blok jalur untuk melihat penjelasan & glosarium sensor terkait.",
             fontSize = 11.sp,
-            color = Color(0xFF8FE9D6),
+            color = p.textSecondary,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
@@ -364,7 +397,7 @@ fun EngineFlowDiagram(
 }
 
 /**
- * FR-63: Grafik RPM vs MAF (atau MAP/STFT) berstempel waktu pada Pantau Gerak dengan arsiran zona anomali.
+ * Grafik RPM vs MAF/MAP/STFT berstempel waktu pada hasil Pantau Gerak.
  */
 @Composable
 fun RpmVsSecondaryChart(
@@ -373,15 +406,15 @@ fun RpmVsSecondaryChart(
     hasAnomaly: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val p = LocalSkeuoPalette.current
+    val p = LocalNeuPalette.current
     val rpmPts = dynamicSamples.filter { it.pid == CanonicalPid.RPM }.sortedBy { it.timestampMs }
     val secPts = dynamicSamples.filter { it.pid == secondaryPid }.sortedBy { it.timestampMs }
 
     if (rpmPts.size < 2 && secPts.size < 2) {
         Text(
-            text = "Data Pantau Gerak belum tersedia (lakukan rekam gerak 10 detik untuk melihat grafik).",
+            text = "Jalankan Mode Dokter Memeriksa (Tahap 4) untuk merekam grafik RPM vs ${secondaryPid.name}.",
             fontSize = 12.sp,
-            color = p.monitorText
+            color = p.textSecondary
         )
         return
     }
@@ -389,24 +422,24 @@ fun RpmVsSecondaryChart(
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("━━ RPM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.monitorLine)
+            Text("━━ RPM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.accent)
             Text(
                 "- - ${secondaryPid.name}",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (hasAnomaly) Color(0xFFFF6B6B) else Color(0xFFFFC145)
+                color = if (hasAnomaly) p.danger else p.warning
             )
             if (hasAnomaly) {
-                Text("■ Zona Anomali", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8F8F))
+                Text("■ Zona Anomali", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.danger)
             }
         }
         Spacer(Modifier.height(6.dp))
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(125.dp)
+                .height(130.dp)
         ) {
             val padX = 12f
             val padY = 12f
@@ -417,10 +450,9 @@ fun RpmVsSecondaryChart(
             val minT = allTimes.minOrNull() ?: 0L
             val maxT = (allTimes.maxOrNull() ?: 1L).coerceAtLeast(minT + 1L)
 
-            // Arsiran zona anomali (bagian tengah-akhir saat RPM tinggi)
             if (hasAnomaly) {
                 drawRect(
-                    color = Color(0x2EFF4D4D),
+                    color = p.danger.copy(alpha = 0.14f),
                     topLeft = Offset(padX + w * 0.42f, padY),
                     size = Size(w * 0.56f, h)
                 )
@@ -441,24 +473,24 @@ fun RpmVsSecondaryChart(
                     path = path,
                     color = color,
                     style = Stroke(
-                        width = 3.2f,
+                        width = 3.4f,
                         cap = StrokeCap.Round,
                         pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) else null
                     )
                 )
             }
 
-            drawSeries(rpmPts, p.monitorLine, dashed = false, minFloor = 0.0, maxCeil = 3000.0)
+            drawSeries(rpmPts, p.accent, dashed = false, minFloor = 0.0, maxCeil = 3500.0)
             val secMax = when (secondaryPid) {
-                CanonicalPid.MAF -> 12.0
+                CanonicalPid.MAF -> 18.0
                 CanonicalPid.MAP -> 105.0
                 CanonicalPid.STFT, CanonicalPid.LTFT -> 25.0
-                else -> 10.0
+                else -> 100.0
             }
             val secMin = if (secondaryPid == CanonicalPid.STFT || secondaryPid == CanonicalPid.LTFT) -25.0 else 0.0
             drawSeries(
                 secPts,
-                if (hasAnomaly) Color(0xFFFF5A5A) else Color(0xFFFFC145),
+                if (hasAnomaly) p.danger else p.warning,
                 dashed = true,
                 minFloor = secMin,
                 maxCeil = secMax
@@ -467,36 +499,33 @@ fun RpmVsSecondaryChart(
     }
 }
 
-/**
- * Garis EKG pendek animasi ringan untuk monitor Akurasi Bengkel & status Analisa.
- */
 @Composable
 fun MiniEkgLine(modifier: Modifier = Modifier) {
-    val p = LocalSkeuoPalette.current
+    val p = LocalNeuPalette.current
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(30.dp)
     ) {
         val midY = size.height / 2f
         val w = size.width
         val path = Path().apply {
             moveTo(0f, midY)
-            lineTo(w * 0.18f, midY)
-            lineTo(w * 0.22f, midY - 6f)
-            lineTo(w * 0.25f, midY + 5f)
-            lineTo(w * 0.29f, midY)
-            lineTo(w * 0.42f, midY)
-            lineTo(w * 0.46f, midY - 15f)
-            lineTo(w * 0.50f, midY + 13f)
-            lineTo(w * 0.54f, midY - 4f)
-            lineTo(w * 0.59f, midY)
-            lineTo(w * 0.78f, midY)
-            lineTo(w * 0.82f, midY - 6f)
-            lineTo(w * 0.86f, midY + 5f)
-            lineTo(w * 0.90f, midY)
+            lineTo(w * 0.20f, midY)
+            lineTo(w * 0.24f, midY - 6f)
+            lineTo(w * 0.27f, midY + 5f)
+            lineTo(w * 0.31f, midY)
+            lineTo(w * 0.44f, midY)
+            lineTo(w * 0.48f, midY - 13f)
+            lineTo(w * 0.52f, midY + 11f)
+            lineTo(w * 0.56f, midY - 4f)
+            lineTo(w * 0.61f, midY)
+            lineTo(w * 0.80f, midY)
+            lineTo(w * 0.84f, midY - 5f)
+            lineTo(w * 0.88f, midY + 4f)
+            lineTo(w * 0.92f, midY)
             lineTo(w, midY)
         }
-        drawPath(path, p.monitorLine, style = Stroke(2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, p.accent, style = Stroke(2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }

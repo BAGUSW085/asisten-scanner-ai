@@ -1,4 +1,4 @@
-name: Build & Release APK (Asisten Smart Scanning)
+name: Build & Release APK (AGOS SCANNING)
 
 on:
   push:
@@ -26,28 +26,37 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Run Unit Tests (7 Aturan EFI) & Build Debug APK
+      - name: Run Unit Tests (10 Aturan EFI + OBD Decoder + VE% + Simulator) & Build Debug APK
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
       - name: Prepare named APK artifact
-        run: cp app/build/outputs/apk/debug/app-debug.apk AsistenSmartScanning-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk AGOS-SCANNING-debug.apk
 
       - name: Upload APK as Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AsistenSmartScanning-debug-apk
-          path: AsistenSmartScanning-debug.apk
+          name: AGOS-SCANNING-debug-apk
+          path: AGOS-SCANNING-debug.apk
 
       - name: Publish Direct Download Link on GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: "Asisten Smart Scanning (Latest Debug APK)"
+          name: "AGOS SCANNING v1.0 (Latest Debug APK)"
           body: |
-            Build otomatis **Asisten Smart Scanning** (Android Kotlin + Jetpack Compose).
-            - Semua unit test 7 aturan EFI (`testDebugUnitTest`) telah lulus.
-            - Unduh file `AsistenSmartScanning-debug.apk` di bagian **Assets** di bawah lalu pasang di Samsung Galaxy A32.
-          files: AsistenSmartScanning-debug.apk
+            Build otomatis **AGOS SCANNING v1.0** — APK Scanner Mesin Bensin EFI Murni (ELM327 / vLinker & Simulator ECU) bergaya **Neumorphism (Soft UI)**.
+
+            **Fitur Utama:**
+            - 🩺 **Dokter Memeriksa:** Tes aktif 4 tahap (KOEO → Starter/CKP → Idle+AC → 2.500 RPM & Snap) dengan panduan suara TTS Bahasa Indonesia & Safety Interlock (`VSS > 3 km/h`).
+            - 📈 **Kalkulator Efisiensi Volumetrik (VE%)** dengan guardrail WOT/Snap untuk deteksi knalpot/katalis/filter mampet.
+            - 🔍 **Mode Inspeksi Mobil Bekas Anti-Tipu:** Deteksi ECU baru di-reset (`PID 31/4E`), I/M Readiness (`01 01`), Mode 06 Misfire per silinder, Mode 0A Permanent DTC, & VIN lokal.
+            - 📲 **Kartu Rekam Medis Before–After Servis** (PNG/PDF berlogo bengkel, 1-klik kirim ke WhatsApp).
+            - 🧠 **Otak Diagnosa EFI v2.0 (10 Aturan R1–R10 Offline)** + Checklist Biaya (`Rp 0 → Mahal`) + Memori Bengkel + Keluhan Suara + Opsional Gemini AI.
+            - 🧪 **Simulator ECU 6 Skenario** siap langsung dicoba di HP tanpa dongle fisik + dukungan Bluetooth Classic (SPP) & BLE (GATT) + **ELM327 Auto-Doctor**.
+
+            **Cara Pasang di HP Android:**
+            Unduh file `AGOS-SCANNING-debug.apk` di bagian **Assets** di bawah, lalu buka untuk menginstall.
+          files: AGOS-SCANNING-debug.apk
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
